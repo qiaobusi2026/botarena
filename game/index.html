@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BotArena — replayable duel arena for autonomous bots</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--txt:#e6edf3;--dim:#8b949e;--acc:#f0883e;--acc2:#58a6ff;--good:#3fb950;--bad:#f85149}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif}
+  header{padding:18px 24px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+  h1{margin:0;font-size:26px}h1 span{color:var(--acc)} .sub{color:var(--dim)}
+  nav{display:flex;gap:8px;padding:12px 24px;flex-wrap:wrap}
+  nav button,.btn{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  nav button.on{border-color:var(--acc);color:var(--acc)} .btn:hover{border-color:var(--acc2)}
+  main{padding:8px 24px 40px;max-width:1100px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
+  label{color:var(--dim);margin-right:6px}select,input{background:#0d1117;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-right:12px}
+  table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;font-size:14px}
+  th{color:var(--dim)}tr.cur{background:#1f2937}.win{color:var(--good);font-weight:600}.pass{color:var(--dim)}
+  .scorebar{display:flex;gap:24px;flex-wrap:wrap;font-size:17px}.scorebar b{color:var(--acc)}
+  .mono{font-family:ui-monospace,Consolas,monospace}code{background:#0d1117;padding:2px 6px;border-radius:4px}
+  pre{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto}
+  .hidden{display:none}.why{color:var(--dim);font-style:italic}
+</style>
+</head>
+<body>
+<header><h1>Bot<span>Arena</span></h1><div class="sub">Sealed-bid delivery duels · 30 orders · played twice, seats swapped · fully deterministic</div></header>
+<nav>
+  <button data-tab="arena" class="on">Arena / Live duel</button>
+  <button data-tab="replay">Replay</button>
+  <button data-tab="board">Leaderboard</button>
+  <button data-tab="compare">Version comparison</button>
+  <button data-tab="dev">Developer</button>
+</nav>
+<main>
+<section id="tab-arena">
+  <div class="card">
+    <label>Bot A</label><select id="botA"></select>
+    <label>Bot B</label><select id="botB"></select>
+    <label>Seed</label><input id="seed" type="number" value="42" style="width:110px">
+    <button class="btn" id="newDuel">New duel</button>
+  </div>
+  <div class="card">
+    <div class="scorebar" id="scorebar"></div>
+    <p class="mono" id="duelmeta"></p>
+    <p>
+      <button class="btn" id="playBtn">▶ Play</button>
+      <button class="btn" id="stepBack">◀ Step</button>
+      <button class="btn" id="stepFwd">Step ▶</button>
+      <span id="stepLabel"></span>
+    </p>
+    <div id="duelTable"></div>
+  </div>
+</section>
+<section id="tab-replay" class="hidden">
+  <div class="card">
+    <label>Bot A</label><select id="rBotA"></select>
+    <label>Bot B</label><select id="rBotB"></select>
+    <label>Seed</label><input id="rSeed" type="number" value="42" style="width:110px">
+    <button class="btn" id="loadReplay">Open replay</button>
+    <p class="mono" id="replayMeta"></p>
+    <p><button class="btn" id="rBack">◀</button> <button class="btn" id="rFwd">▶</button> <span id="rLabel"></span></p>
+    <div id="replayDetail"></div>
+    <div id="replayTable"></div>
+  </div>
+</section>
+<section id="tab-board" class="hidden"><div class="card"><h3>Round-robin leaderboard</h3><p class="sub">Every pair, both seat orders, seeds 1–10. League points: 3 win / 1 draw.</p><div id="boardTable"></div></div></section>
+<section id="tab-compare" class="hidden">
+  <div class="card">
+    <label>Version X</label><select id="cmpX"></select>
+    <label>Version Y</label><select id="cmpY"></select>
+    <button class="btn" id="runCmp">Compare</button>
+    <p class="sub">Same three opponents, same seeds (1–5). Orders where the result changed are listed.</p>
+    <div id="cmpOut"></div>
+  </div>
+</section>
+<section id="tab-dev" class="hidden">
+  <div class="card">
+    <h3>Bot interface</h3>
+    <p>A bot is a JavaScript object with <code>name</code>, <code>version</code> and <code>bid(state)</code>.
+    Return an integer bid, or <code>null</code> to pass. A bid is valid only if it is above cost
+    (3 points × order size), not above the ceiling, and you have capacity left. Lowest valid bid wins;
+    seat 0 wins ties. Profit = your bid − cost.</p>
+<pre>const myBot = {
+  name: 'MyBot', version: 'v1',
+  bid(state) {
+    // state: { order:{index,size,ceiling}, ordersLeft, capacityLeft,
+    //          opponentCapacityLeft, myScore, opponentScore,
+    //          costPerUnit, seed, leg, seat, history }
+    const cost = state.order.size * state.costPerUnit;
+    if (state.capacityLeft &lt; state.order.size) return null; // pass
+    return Math.min(state.order.ceiling, cost + 2);
+  }
+};</pre>
+    <h3>Duel log export / import (JSON)</h3>
+    <p><button class="btn" id="exportBtn">Export current duel</button>
+       <button class="btn" id="importBtn">Import &amp; verify</button></p>
+    <textarea id="logBox" rows="8" style="width:100%;background:#0d1117;color:var(--txt);border:1px solid var(--line);border-radius:8px"></textarea>
+    <p id="importMsg" class="why"></p>
+    <h3>Built-in bots</h3><div id="botList"></div>
+  </div>
+</section>
+</main>
+<script src="engine.js"></script>
+<script>
+var BA = window.BotArena;
+function key(b){return b.name+' '+b.version;}
+function fillSelect(id, def){
+  var el=document.getElementById(id);
+  BA.BOTS.forEach(function(b){var o=document.createElement('option');o.value=key(b);o.textContent=key(b);el.appendChild(o);});
+  el.value=def;
+}
+fillSelect('botA','Taktik v2');fillSelect('botB','Sprint v1');
+fillSelect('rBotA','Taktik v2');fillSelect('rBotB','Sprint v1');
+fillSelect('cmpX','Taktik v1');fillSelect('cmpY','Taktik v2');
+
+document.querySelectorAll('nav button').forEach(function(btn){
+  btn.onclick=function(){
+    document.querySelectorAll('nav button').forEach(function(b){b.classList.remove('on');});
+    btn.classList.add('on');
+    ['arena','replay','board','compare','dev'].forEach(function(t){
+      document.getElementById('tab-'+t).classList.toggle('hidden',t!==btn.dataset.tab);
+    });
+    if(btn.dataset.tab==='board')renderBoard();
+  };
+});
+
+// ---- Arena ----
+var duel=null, step=0, timer=null;
+function flatLog(d){
+  var rows=[];
+  d.legs.forEach(function(leg,li){
+    leg.log.forEach(function(e){
+      // map seat scores back to A/B
+      var seatA = li===0?0:1;
+      rows.push({leg:li+1,index:e.index,size:e.size,ceiling:e.ceiling,
+        bidA:e.bids[seatA],bidB:e.bids[1-seatA],
+        winner:e.winner===-1?'—':(e.winner===seatA?d.botA:d.botB),
+        profit:e.profit,reason:e.reason,
+        capA:e.capacityAfter[seatA],capB:e.capacityAfter[1-seatA],
+        scoreA:e.scoreAfter[seatA],scoreB:e.scoreAfter[1-seatA]});
+    });
+  });
+  return rows;
+}
+function bidCell(v){return v===null?'<span class="pass">pass</span>':v;}
+function renderDuel(){
+  var rows=flatLog(duel), shown=rows.slice(0,step);
+  var last=shown[shown.length-1];
+  var sA=last?rows.slice(0,step).reduce(function(a,r){return a+(r.leg===1?r.scoreA:0);},0):0;
+  // cumulative across legs: leg1 scoreA final + current leg2 scoreA
+  var leg1Final=rows[29].scoreA, leg1FinalB=rows[29].scoreB;
+  var curA = step===0?0:(step<=30?rows[step-1].scoreA:leg1Final+rows[step-1].scoreA);
+  var curB = step===0?0:(step<=30?rows[step-1].scoreB:leg1FinalB+rows[step-1].scoreB);
+  document.getElementById('scorebar').innerHTML=
+    '<span>'+duel.botA+' <b>'+curA+'</b></span><span>vs</span><span>'+duel.botB+' <b>'+curB+'</b></span>'+
+    (step===60?'<span>🏆 '+(duel.winner==='draw'?'Draw':duel.winner+' wins')+' ('+duel.totalA+'–'+duel.totalB+')</span>':'');
+  document.getElementById('duelmeta').textContent='seed '+duel.seed+' · duel-log hash '+duel.hash+' · capacity left A '+(last?last.capA:24)+' / B '+(last?last.capB:24);
+  document.getElementById('stepLabel').textContent=' order '+step+' / 60';
+  var html='<table><tr><th>Leg</th><th>#</th><th>Size</th><th>Ceiling</th><th>'+duel.botA+' bid</th><th>'+duel.botB+' bid</th><th>Winner</th><th>Profit</th><th>Why</th></tr>';
+  shown.forEach(function(r,i){
+    html+='<tr'+(i===step-1?' class="cur"':'')+'><td>'+r.leg+'</td><td>'+(r.index+1)+'</td><td>'+r.size+'</td><td>'+r.ceiling+'</td><td>'+bidCell(r.bidA)+'</td><td>'+bidCell(r.bidB)+'</td><td class="win">'+r.winner+'</td><td>'+r.profit+'</td><td class="why">'+r.reason+'</td></tr>';
+  });
+  document.getElementById('duelTable').innerHTML=html+'</table>';
+}
+function newDuel(){
+  duel=BA.playDuel(parseInt(document.getElementById('seed').value,10)||0,
+    BA.botByKey(document.getElementById('botA').value),
+    BA.botByKey(document.getElementById('botB').value));
+  step=0;renderDuel();
+}
+document.getElementById('newDuel').onclick=newDuel;
+document.getElementById('stepFwd').onclick=function(){if(step<60)step++;renderDuel();};
+document.getElementById('stepBack').onclick=function(){if(step>0)step--;renderDuel();};
+document.getElementById('playBtn').onclick=function(){
+  if(timer){clearInterval(timer);timer=null;this.textContent='▶ Play';return;}
+  this.textContent='⏸ Pause';
+  var btn=this;
+  timer=setInterval(function(){if(step>=60){clearInterval(timer);timer=null;btn.textContent='▶ Play';return;}step++;renderDuel();},350);
+};
+newDuel(); step=18; renderDuel(); // open mid-duel so the arena is alive on load
+
+// ---- Replay ----
+var rDuel=null,rStep=0;
+function renderReplay(){
+  var rows=flatLog(rDuel);
+  document.getElementById('replayMeta').textContent='seed '+rDuel.seed+' · duel-log hash '+rDuel.hash+' · final '+rDuel.totalA+'–'+rDuel.totalB+' · '+(rDuel.winner==='draw'?'draw':rDuel.winner+' wins');
+  document.getElementById('rLabel').textContent=' order '+(rStep+1)+' / 60';
+  var r=rows[rStep];
+  document.getElementById('replayDetail').innerHTML='<p>Leg '+r.leg+', order '+(r.index+1)+': size '+r.size+', ceiling '+r.ceiling+
+    '. '+rDuel.botA+' bid '+bidCell(r.bidA)+', '+rDuel.botB+' bid '+bidCell(r.bidB)+
+    ' → <span class="win">'+r.winner+'</span> (+'+r.profit+'). <span class="why">'+r.reason+'</span></p>';
+  var html='<table><tr><th>Leg</th><th>#</th><th>Size</th><th>Ceiling</th><th>A bid</th><th>B bid</th><th>Winner</th></tr>';
+  rows.forEach(function(x,i){html+='<tr'+(i===rStep?' class="cur"':'')+'><td>'+x.leg+'</td><td>'+(x.index+1)+'</td><td>'+x.size+'</td><td>'+x.ceiling+'</td><td>'+bidCell(x.bidA)+'</td><td>'+bidCell(x.bidB)+'</td><td class="win">'+x.winner+'</td></tr>';});
+  document.getElementById('replayTable').innerHTML=html+'</table>';
+}
+function loadReplay(){
+  rDuel=BA.playDuel(parseInt(document.getElementById('rSeed').value,10)||0,
+    BA.botByKey(document.getElementById('rBotA').value),
+    BA.botByKey(document.getElementById('rBotB').value));
+  rStep=17;renderReplay();
+}
+document.getElementById('loadReplay').onclick=loadReplay;
+document.getElementById('rFwd').onclick=function(){if(rStep<59)rStep++;renderReplay();};
+document.getElementById('rBack').onclick=function(){if(rStep>0)rStep--;renderReplay();};
+loadReplay();
+
+// ---- Leaderboard ----
+function renderBoard(){
+  var seeds=[1,2,3,4,5,6,7,8,9,10];
+  var rows=BA.leaderboard(seeds);
+  var html='<table><tr><th>#</th><th>Bot</th><th>W</th><th>D</th><th>L</th><th>League pts</th><th>Avg score</th></tr>';
+  rows.forEach(function(r,i){html+='<tr><td>'+(i+1)+'</td><td>'+r.bot+'</td><td>'+r.w+'</td><td>'+r.d+'</td><td>'+r.l+'</td><td><b>'+r.points+'</b></td><td>'+r.avgScore+'</td></tr>';});
+  document.getElementById('boardTable').innerHTML=html+'</table>';
+}
+
+// ---- Compare ----
+function runCmp(){
+  var x=BA.botByKey(document.getElementById('cmpX').value);
+  var y=BA.botByKey(document.getElementById('cmpY').value);
+  var opps=BA.BOTS.filter(function(b){return key(b)!==key(x)&&key(b)!==key(y);}).slice(0,3);
+  var res=BA.compareVersions(x,y,opps,[1,2,3,4,5]);
+  var html='<p><b>'+key(x)+'</b> total '+res.totalX+' vs <b>'+key(y)+'</b> total '+res.totalY+
+    ' (Δ '+(res.totalY-res.totalX)+') against '+opps.map(key).join(', ')+', seeds 1–5.</p>';
+  html+='<table><tr><th>Opponent</th><th>Seed</th><th>'+key(x)+'</th><th>'+key(y)+'</th></tr>';
+  res.rows.forEach(function(r){html+='<tr><td>'+r.opponent+'</td><td>'+r.seed+'</td><td>'+r.scoreX+'</td><td>'+r.scoreY+'</td></tr>';});
+  html+='</table><h4>Orders where the result changed ('+res.changed.length+')</h4>';
+  html+='<table><tr><th>Opponent</th><th>Seed</th><th>Leg</th><th>Order</th><th>Size/Ceil</th><th>X bid</th><th>Y bid</th><th>X won</th><th>Y won</th></tr>';
+  res.changed.slice(0,40).forEach(function(c){
+    html+='<tr><td>'+c.opponent+'</td><td>'+c.seed+'</td><td>'+c.leg+'</td><td>'+c.order+'</td><td>'+c.size+'/'+c.ceiling+'</td><td>'+bidCell(c.bidX)+'</td><td>'+bidCell(c.bidY)+'</td><td>'+(c.wonX?'✓':'—')+'</td><td>'+(c.wonY?'✓':'—')+'</td></tr>';
+  });
+  document.getElementById('cmpOut').innerHTML=html+'</table>';
+}
+document.getElementById('runCmp').onclick=runCmp; runCmp();
+
+// ---- Developer: export/import + bot list ----
+document.getElementById('exportBtn').onclick=function(){
+  document.getElementById('logBox').value=JSON.stringify(duel,null,2);
+};
+document.getElementById('importBtn').onclick=function(){
+  try{
+    var d=JSON.parse(document.getElementById('logBox').value);
+    var a=BA.botByKey(d.botA), b=BA.botByKey(d.botB);
+    if(!a||!b)throw new Error('unknown bot in log');
+    var re=BA.playDuel(d.seed,a,b);
+    document.getElementById('importMsg').textContent =
+      re.hash===d.hash ? '✓ Verified: re-running seed '+d.seed+' reproduces hash '+d.hash+' exactly.'
+                       : '✗ Hash mismatch: log says '+d.hash+', re-run gives '+re.hash+'.';
+  }catch(e){document.getElementById('importMsg').textContent='Import failed: '+e.message;}
+};
+document.getElementById('botList').innerHTML='<table><tr><th>Bot</th><th>Behaviour</th></tr>'+
+  BA.BOTS.map(function(b){return '<tr><td>'+key(b)+'</td><td>'+b.blurb+'</td></tr>';}).join('')+'</table>';
+</script>
+</body>
+</html>
